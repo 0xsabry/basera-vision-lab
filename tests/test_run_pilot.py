@@ -43,6 +43,11 @@ class StageReportTests(unittest.TestCase):
             run_pilot.stage_report()
         return (run_pilot.RUNS / "REPORT.md").read_text()
 
+    def test_even_epoch_count_uses_arithmetic_median(self):
+        self.assertEqual(run_pilot._median_epoch_time([10.0, 20.0]), 15.0)
+        self.assertEqual(run_pilot._median_epoch_time([10.0, 20.0, 30.0]), 20.0)
+        self.assertIsNone(run_pilot._median_epoch_time([]))
+
     def test_report_keeps_valid_results_and_names_skipped_invalid_file(self):
         self.write_result("train-good", self.valid_result())
         bad = self.write_result("train-bad", "{")
@@ -65,6 +70,27 @@ class StageReportTests(unittest.TestCase):
 
         report = self.run_report()
 
+        self.assertIn("No valid pilot results found.", report)
+
+    def test_report_skips_non_finite_and_out_of_range_metrics(self):
+        non_finite = json.loads(self.valid_result())
+        non_finite["epoch_time_median_s"] = float("nan")
+        self.write_result("train-nan", json.dumps(non_finite, allow_nan=True))
+
+        out_of_range = json.loads(self.valid_result())
+        out_of_range["map50"] = 1.5
+        self.write_result("train-invalid-map", json.dumps(out_of_range))
+
+        oversized = json.loads(self.valid_result())
+        oversized["total_train_s"] = 10**1000
+        self.write_result("train-oversized", json.dumps(oversized))
+
+        report = self.run_report()
+
+        self.assertIn("Skipped invalid result files:", report)
+        self.assertIn("train-nan", report)
+        self.assertIn("train-invalid-map", report)
+        self.assertIn("train-oversized", report)
         self.assertIn("No valid pilot results found.", report)
 
 
