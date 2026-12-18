@@ -21,8 +21,10 @@ Pilot classes (contiguous pilot ids -> taxonomy v2 ids):
 """
 import argparse
 import json
+import math
 import time
 from pathlib import Path
+from statistics import median
 
 ROOT = Path(__file__).resolve().parent.parent
 PILOT = ROOT / "pilot"
@@ -34,6 +36,11 @@ PILOT_CLASSES = ["person", "car", "bus", "truck", "motorcycle",
 OID_LABELS = ["Person", "Car", "Bus", "Truck", "Motorcycle",
               "Bicycle", "Dog", "Traffic light"]
 MODELS = {"yolo11n": "yolo11n.pt", "yolo26n": "yolo26n.pt"}
+
+
+def _median_epoch_time(epoch_times: list[float]) -> float | None:
+    """Return the statistical median, averaging the middle pair if even."""
+    return median(epoch_times) if epoch_times else None
 
 
 def stage_smoke() -> None:
@@ -124,8 +131,7 @@ def stage_train(model_name: str, epochs: int = 30) -> None:
         "weights": MODELS[model_name],
         "epochs": epochs,
         "epoch_time_s": epoch_times,
-        "epoch_time_median_s": sorted(epoch_times)[len(epoch_times) // 2]
-        if epoch_times else None,
+        "epoch_time_median_s": _median_epoch_time(epoch_times),
         "total_train_s": round(total_s, 1),
         "map50": float(metrics.box.map50),
         "map50_95": float(metrics.box.map),
@@ -157,11 +163,23 @@ def stage_report() -> None:
                 raise ValueError("model must be a non-empty string")
             if not isinstance(row[1], int) or row[1] < 1:
                 raise ValueError("epochs must be a positive integer")
-            if any(not isinstance(value, (int, float)) for value in row[2:7]):
-                raise ValueError("timings and metrics must be numbers")
+            if any(
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                for value in row[2:7]
+            ):
+                raise ValueError("timings and metrics must be finite numbers")
+            if any(value < 0 for value in row[2:4]):
+                raise ValueError("timings must be non-negative")
+            if any(not 0 <= value <= 1 for value in row[4:7]):
+                raise ValueError("metrics must be between 0 and 1")
             if any(not isinstance(value, int) or value < 0 for value in row[7:]):
                 raise ValueError("export sizes must be non-negative integers")
-        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        except (
+            OSError, json.JSONDecodeError, KeyError, OverflowError, TypeError,
+            ValueError,
+        ) as exc:
             skipped.append(f"{f}: {exc}")
             continue
         rows.append(
